@@ -485,6 +485,14 @@ function build(L){
     const w=pick(list.filter(x=>toks(x.ex).length<=7));if(w)out.push(exTiles(w.ex,null,extraFor(u)));
     const lines=u.dialog.lines;for(let i=1;i<lines.length;i++){if(lines[i-1][0]!==lines[i][0]){out.push(exNext(lines[i-1],lines[i],UNITS.filter(x=>x!==u).flatMap(x=>x.dialog.lines).map(l=>l[1])));break}}
   }
+  if(L.type==="placement"){
+    const q=[];
+    UNITS.forEach((x,k)=>{const xl=x.words.map(W),w=pick(xl);
+      const a=[exPick,exRev,exListen][k%3](w,xl);a.pu=x.id;q.push(a);
+      let b;if(k%2===0){b=exFill(pick(x.grammar.q))}else{const l=pick(x.dialog.lines.filter(y=>toks(y[1]).length<=9));b=exTiles(l[1],l[2],extraFor(x))}
+      b.pu=x.id;q.push(b)});
+    return q;
+  }
   if(L.type==="practice"){
     let ws=Object.keys(P.known).filter(k=>P.known[k]).map(en=>{for(const x of UNITS)for(const w of x.words)if(w[0]===en)return Object.assign(W(w),{u:x});return null}).filter(Boolean);
     if(ws.length<6)ws=UNITS[0].words.map(w=>Object.assign(W(w),{u:UNITS[0]}));
@@ -500,12 +508,13 @@ const player=$("#player"),pbody=$("#pbody"),pfoot=$("#pfoot"),pbtn=$("#pbtn"),pm
 let S=null;
 const PRAISE=["أحسنت!","ممتاز!","رائع!","صح عليك!","مذهل!","كفو!"];
 function startLesson(L){
-  if(L.type!=="practice"&&hearts()<=0){outOfHearts(false);return}
+  const free=L.type==="practice"||L.type==="placement";
+  if(!free&&hearts()<=0){outOfHearts(false);return}
   const q=build(L);
-  S={L,queue:q,total:q.length,doneCount:0,i:0,mist:0,right:0,start:Date.now(),requeued:new Set(),cur:null,sel:null,phase:"answer"};
+  S={L,queue:q,total:q.length,doneCount:0,i:0,mist:0,right:0,start:Date.now(),requeued:new Set(),cur:null,sel:null,phase:"answer",ur:{}};
   player.hidden=false;document.body.style.overflow="hidden";updHearts();showEx();
 }
-function updHearts(){$("#phearts").innerHTML=S&&S.L.type==="practice"?`<span class="st gem">${ic("gem")}تدريب</span>`:`${ic("heart")}${hearts()}`}
+function updHearts(){const t=S&&S.L.type;$("#phearts").innerHTML=t==="practice"?`<span class="st gem">${ic("gem")}تدريب</span>`:t==="placement"?`<span class="st gem">${ic("target")}<span class="en">${Math.max(0,3-S.mist)}</span></span>`:`${ic("heart")}${hearts()}`}
 function setProg(){$("#pfill").style.width=Math.round(S.doneCount/S.total*100)+"%"}
 function foot(state,html,label,enabled){pfoot.className="pfoot"+(state?" "+state:"");pmsg.innerHTML=html||"";pbtn.textContent=label;pbtn.disabled=!enabled}
 function ready(v){if(S.phase==="answer")pbtn.disabled=!v}
@@ -596,6 +605,10 @@ function check(){
   S.phase="result";
   pbody.querySelectorAll(".opt").forEach(o=>{o.disabled=true;if(ok&&o.dataset.o===S.sel)o.classList.add("right");if(!ok&&o.dataset.o===S.sel)o.classList.add("wrong")});
   pbody.querySelectorAll(".tile").forEach(t=>t.disabled=true);
+  if(S.L.type==="placement"){
+    if(ok){S.right++;S.ur[e.pu]=(S.ur[e.pu]||0)+1;sGood();foot("ok",okMsg(),"متابعة",true)}
+    else{S.mist++;sBad();updHearts();foot("no",`<span class="ic">${ic("x")}</span><div><b>الإجابة الصحيحة:</b><span class="${["pick","trans"].includes(e.t)?"":"en"}">${esc(e.ans)}</span></div>`,"متابعة",true)}
+    S.doneCount++;setProg();return}
   if(ok){S.right++;S.doneCount++;sGood();if(e.word)P.known[e.word]=1;if(e.t==="tiles"||e.t==="pick")speak(e.say);
     foot("ok",okMsg(),"متابعة",true)}
   else{S.mist++;sBad();if(S.L.type!=="practice"){loseHeart();updHearts()}
@@ -605,6 +618,7 @@ function check(){
   setProg();
 }
 function next(){
+  if(S.L.type==="placement"){if(S.mist>=3){finishPlacement();return}S.i++;if(S.i>=S.queue.length){finishPlacement();return}showEx();return}
   if(S.L.type!=="practice"&&hearts()<=0){outOfHearts(true);return}
   S.i++;showEx();
 }
@@ -654,6 +668,30 @@ function finish(){
   foot("","","متابعة",true);
   S.after=()=>{if(first){showStreak()}else closePlayer()};
 }
+const LEVELS=[[0,"مبتدئ تماماً","A0","ما عليك، كلنا بدأنا من الصفر. ابدأ من أول درس وبتتقدّم بسرعة."],[1,"مبتدئ","A1 بداية","تعرف الأساسيات. نكمّل من بعدها."],[4,"مبتدئ متوسط","A1","أساسك جيد. نقلناك لمنتصف الدورة."],[7,"مبتدئ متقدّم","A1 متقدّم","ممتاز! باقي لك القليل لتخلص المستوى."],[8,"أنهيت مستوى المبتدئين","A1 مكتمل","مستواك فوق محتوى هذه الدورة. راجع بالتدريب وبالاختبارات."]];
+function finishPlacement(){
+  const secs=Math.round((Date.now()-S.start)/1000);let passed=0;
+  for(const u of UNITS){if((S.ur[u.id]||0)>=2)passed++;else break}
+  const lv=[...LEVELS].reverse().find(l=>passed>=l[0]);
+  const first=markDay();addXP(10);P.placed={units:passed,date:today(),level:lv[2]};save();
+  S.phase="end";$("#pfill").style.width="100%";sWin();if(passed)confetti();
+  const target=Math.min(passed+1,UNITS.length),already=UNITS.slice(0,passed).every(u=>LESSONS.filter(l=>l.u===u).every(l=>P.done[l.key]));
+  pbody.innerHTML=`<div class="end"><svg class="trophy" style="color:var(--blue)"><use href="#i-target"/></svg>
+    <p style="font-weight:700;color:var(--blue)">نتيجة اختبار تحديد المستوى</p>
+    <h1 style="color:var(--fg)">${lv[1]}</h1><span class="flag en" style="width:auto;height:auto;padding:4px 14px;font-size:16px">${lv[2]}</span>
+    <p>${lv[3]}</p>
+    <div class="eboxes">
+      <div class="ebox" style="--c:var(--green)"><small>وحدات اجتزتها</small><b class="en">${passed}/${UNITS.length}</b></div>
+      <div class="ebox" style="--c:var(--gold)"><small>إجابات صحيحة</small><b>${ic("target")}<span class="en">${S.right}</span></b></div>
+      <div class="ebox" style="--c:var(--blue)"><small>الوقت</small><b>${ic("clock")}<span class="en">${Math.floor(secs/60)}:${String(secs%60).padStart(2,"0")}</span></b></div>
+    </div>
+    ${passed&&!already?`<button type="button" class="b3 ghost" id="fromStart">لا، أبي أبدأ من الوحدة 1</button>`:""}</div>`;
+  foot("","",passed&&!already?(passed>=UNITS.length?"افتح كل الدروس":`ابدأ من الوحدة ${target}`):"متابعة",true);
+  let apply=true;$("#fromStart")?.addEventListener("click",()=>{apply=false;S.after()});
+  S.after=()=>{if(apply&&passed)UNITS.slice(0,passed).forEach(u=>LESSONS.filter(l=>l.u===u).forEach(l=>P.done[l.key]=1));save();renderPath.scrolled=0;
+    if(first)showStreak();else closePlayer();if(apply&&passed&&!already)toast(passed>=UNITS.length?"فتحنا لك كل الدروس":`نقلناك للوحدة ${target}: ${UNITS[target-1].ar}`)};
+}
+function startPlacement(){startLesson({type:"placement",u:UNITS[0],key:"placement",title:"اختبار تحديد المستوى"})}
 function showStreak(){
   const n=streak();sWin();
   const days=[...Array(7)].map((_,k)=>{const d=new Date();d.setDate(d.getDate()-6+k);return {on:P.days.includes(dkey(d)),l:d.toLocaleDateString("ar",{weekday:"narrow"})}});
@@ -711,7 +749,9 @@ function render(){
 function renderPath(){
   const cur=currentIdx(),hr=new Date().getHours(),morning=hr>=4&&hr<12;
   const OFF=[0,-48,-72,-48,0];
-  $("#view").innerHTML=`<div class="path"><p class="hello">${morning?"صباح الخير":"مساء الخير"} ياسر · ${Object.keys(P.done).length} من ${LESSONS.length} درس</p>
+  const pc=P.placed?`<button type="button" class="pcard" data-placement><span class="pic" style="background:var(--blue)">${ic("target")}</span><div><b>مستواك: ${esc(P.placed.level)}</b><span>أعد اختبار تحديد المستوى في أي وقت</span></div></button>`
+    :`<button type="button" class="pcard" data-placement><span class="pic" style="background:var(--blue)">${ic("target")}</span><div><b>تعرف شوية إنجليزي؟</b><span>سوّ اختبار تحديد المستوى (دقيقتين تقريباً) ونبدأ معك من المكان المناسب.</span></div></button>`;
+  $("#view").innerHTML=`<div class="path">${Object.keys(P.done).length<3||P.placed?pc:""}<p class="hello">${morning?"صباح الخير":"مساء الخير"} ياسر · ${Object.keys(P.done).length} من ${LESSONS.length} درس</p>
     ${UNITS.map(u=>`<section style="--c:${u.c};--cd:${u.cd}"><div class="ubanner"><div><small>الوحدة ${u.id}</small><h2>${esc(u.ar)}</h2><div class="en">${esc(u.en)}</div></div>
       <button type="button" class="guide" data-guide="${u.id}">${ic("book")}الدليل</button></div>
       <div class="nodes">${LESSONS.filter(l=>l.u===u).map((l,j)=>{const i=lessonIndex(l.key),done=!!P.done[l.key],isCur=i===cur&&!done,lock=!unlocked(i);
@@ -734,6 +774,7 @@ document.addEventListener("click",e=>{
   const n=e.target.closest("[data-node]");if(n){sTap();showPop(+n.dataset.node);return}
   const st=e.target.closest("[data-start]");if(st){document.querySelectorAll(".pop").forEach(p=>p.remove());openPop=null;startLesson(LESSONS[+st.dataset.start]);return}
   const gd=e.target.closest("[data-guide]");if(gd){guide(UNITS[+gd.dataset.guide-1]);return}
+  if(e.target.closest("[data-placement]")){startPlacement();return}
   if(e.target.closest("[data-practice]")){startLesson({type:"practice",u:UNITS[0],key:"practice"});return}
   if(!e.target.closest(".pop")&&openPop!==null){document.querySelectorAll(".pop").forEach(p=>p.remove());openPop=null}
 });
@@ -742,6 +783,7 @@ function renderPractice(){
   const kn=Object.keys(P.known).filter(k=>P.known[k]).length;
   $("#view").innerHTML=`<div class="view"><h1>التدريب</h1>
     <button type="button" class="pcard" data-practice><span class="pic" style="background:var(--green)">${ic("dumbbell")}</span><div><b>تدريب سريع</b><span>راجع الكلمات اللي تعلمتها. ما تخسر قلوب، وتكسب قلب و10 XP.</span></div></button>
+    <button type="button" class="pcard" data-placement><span class="pic" style="background:var(--gold)">${ic("target")}</span><div><b>اختبار تحديد المستوى</b><span>${P.placed?`آخر نتيجة: ${esc(P.placed.level)}. `:""}16 سؤال من السهل للأصعب، ويوقف بعد 3 أخطاء.</span></div></button>
     <button type="button" class="pcard" id="cardsBtn"><span class="pic" style="background:var(--blue)">${ic("cards")}</span><div><b>البطاقات</b><span>اقلب البطاقة وشوف المعنى، وعلّم الكلمات اللي حفظتها.</span></div></button>
     <div class="box"><h3>كلماتي <span class="en" style="color:var(--muted);font-weight:500">(${kn})</span></h3>
       ${kn?`<div class="wordlist">${UNITS.flatMap(u=>u.words).filter(w=>P.known[w[0]]).slice(0,60).map(w=>`<div class="wrow"><button type="button" class="spk sm" data-ws="${esc(w[0])}" aria-label="استمع">${ic("spk")}</button><b class="en">${esc(w[0])}</b><span>${esc(w[1])}</span></div>`).join("")}</div>`:`<p>ابدأ أول درس وتظهر كلماتك هنا.</p>`}</div></div>`;
@@ -772,6 +814,7 @@ function renderProfile(){
       <div class="sbox"><svg style="color:var(--flame)"><use href="#i-flame"/></svg><div><b class="en">${streak()}</b><span>أيام متتالية</span></div></div>
       <div class="sbox"><svg style="color:var(--gold)"><use href="#i-bolt"/></svg><div><b class="en">${P.xp}</b><span>مجموع XP</span></div></div>
       <div class="sbox"><svg style="color:var(--blue)"><use href="#i-star"/></svg><div><b class="en">${Object.keys(P.known).filter(k=>P.known[k]).length}</b><span>كلمة تعلّمتها</span></div></div>
+      ${P.placed?`<div class="sbox" style="grid-column:1/-1"><svg style="color:var(--blue)"><use href="#i-target"/></svg><div><b>${esc(P.placed.level)}</b><span>مستواك حسب آخر اختبار تحديد مستوى</span></div><button type="button" class="b3 ghost" style="margin-inline-start:auto;padding:8px 14px" data-placement>أعد الاختبار</button></div>`:""}
       <div class="sbox"><svg style="color:var(--green)"><use href="#i-trophy"/></svg><div><b class="en">${Object.keys(P.done).length}/${LESSONS.length}</b><span>درس مكتمل</span></div></div>
     </div>
     <div class="box"><h3>نقاط XP آخر ٧ أيام</h3><div class="chart">${days.map(d=>`<div class="${d.t?"today":""}"><span class="en">${d.xp}</span><i style="height:${Math.max(3,d.xp/mx*100)}%"></i>${d.l}</div>`).join("")}</div></div>
@@ -787,7 +830,7 @@ function renderProfile(){
   v.querySelectorAll("[data-snd]").forEach(b=>b.addEventListener("click",()=>{P.sound=b.dataset.snd==="1";save();render();sGood()}));
   $("#reset").addEventListener("click",e=>{const b=e.currentTarget;
     if(!resetArm){resetArm=true;b.textContent="اضغط مرة ثانية للتأكيد";setTimeout(()=>{resetArm=false;b.textContent="إعادة التقدّم من الصفر"},3000);return}
-    resetArm=false;P=Object.assign(P,{xp:0,daily:{},days:[],done:{},known:{},hearts:MAXH,heartAt:0});save();toast("بدأت من جديد");render()});
+    resetArm=false;P=Object.assign(P,{xp:0,daily:{},days:[],done:{},known:{},hearts:MAXH,heartAt:0,placed:null});save();toast("بدأت من جديد");render()});
 }
 setInterval(()=>{if(player.hidden)$("#rail").innerHTML=railHTML(),$("#mbar").innerHTML=statsHTML()},60000);
 render();
